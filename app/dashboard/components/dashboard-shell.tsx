@@ -164,7 +164,7 @@ function DashboardShellInner({ channel }: { channel: ChannelName }) {
             }
           />
           <div className="flex min-h-0 flex-1">
-            <main className="relative flex-1 overflow-y-auto p-6 rounded-tl-3xl bg-[#f3f7f9]">
+            <main className="relative isolate min-w-0 flex-1 overflow-y-auto p-6 rounded-tl-3xl bg-[#f3f7f9]">
               {/* Thin top-edge progress bar — surfaces the (unavoidable,
                   same-thread) subpage-swap work as "navigating" rather than
                   a silent freeze. Width animates in on start and holds

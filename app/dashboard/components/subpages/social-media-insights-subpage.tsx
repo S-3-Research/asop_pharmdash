@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from "react";
+import { comparisonMeta } from "@/lib/comparison";
 import useSWR from "swr";
 
 import type { SocialMediaPayload } from "../types";
@@ -16,6 +17,8 @@ import { MentionsChartCard }      from "./social-media/mentions-chart-card";
 import { SignalSamplesCard }      from "./social-media/signal-samples-card";
 import { KeywordPerformanceCard } from "./social-media/keyword-performance-card";
 import { ProductSignalChartCard }  from "./social-media/product-signal-chart-card";
+import { PageHeading } from "../ui/page-heading";
+import { ComparisonNote } from "../ui/comparison-note";
 import { PageLoadingState, PageErrorState } from "../ui/page-state";
 
 const fetcher = (url: string) =>
@@ -92,10 +95,12 @@ export function SocialMediaInsightsSubpage() {
   useEffect(() => {
     const m = data?.metrics;
     updatePageContext({
+      comparison: comparisonMeta(data?.baseline),
       page: "social-media-insights",
       pageTitle: "Social Media Insights",
       // Mock social posts carry no release metadata — label as mock data.
-      reportingPeriod: "mock-data",
+      reportingPeriod: data?.reportingPeriodId || "mock-data",
+      reportingPeriodDisplayName: data?.reportingPeriodDisplayName,
       filters: {
         categories: selectedIds,
         platform: selectedPlatform !== "all" ? selectedPlatform : undefined,
@@ -113,17 +118,15 @@ export function SocialMediaInsightsSubpage() {
           ]
         : [],
     });
-  }, [updatePageContext, selectedIds, selectedPlatform, data?.metrics, data?.platformTabs, categoryOptions]);
+  }, [updatePageContext, data?.baseline, selectedIds, selectedPlatform, data?.metrics, data?.platformTabs, data?.reportingPeriodId, data?.reportingPeriodDisplayName, categoryOptions]);
 
   return (
     <section>
+      {data && <ComparisonNote baseline={data.baseline} />}
       {/* ── Header ── */}
-      <div className="mb-4">
-        <h2 className="text-xl font-bold text-slate-800">Social Media Insights</h2>
-        <p className="mt-1 text-sm text-slate-500">
+      <PageHeading title="Social Media Insights">
           Platform trends, keyword tracking, and mention activity across drug categories.
-        </p>
-      </div>
+      </PageHeading>
 
       {/* ── Summary Strip — always unfiltered, does not react to category/platform selection ── */}
       <div className="mb-5">
@@ -182,7 +185,7 @@ export function SocialMediaInsightsSubpage() {
                   height instead of auto-sizing the row to fit content.) */}
               <div className="flex flex-col lg:flex-row gap-4 mb-4 h-auto lg:h-[350px]">
                 <div className="w-full lg:basis-5/12 lg:min-w-0 h-[300px] lg:h-full">
-                  <StatsRow metrics={data.metrics} />
+                  <StatsRow metrics={data.metrics} baseline={data.baseline} unavailableMetrics={data.unavailableMetrics} />
                 </div>
                 <div className="w-full lg:basis-7/12 lg:min-w-0 h-[300px] lg:h-full">
                   <SelectableCard

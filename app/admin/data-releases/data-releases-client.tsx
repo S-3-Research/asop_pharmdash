@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Pencil, Check, X, Download as DownloadIcon, FlaskConical, Eye, Rocket } from "lucide-react";
+import { Check, X } from "lucide-react";
+import { CHANNELS, CHANNEL_LABELS, PointerTags, ReleaseActions, PointerConfirmation, type PointerAction } from "./release-actions";
 
 import { LogoNav } from "@/app/dashboard/components/logo-nav";
 import { supabaseBrowser } from "@/lib/supabase-browser";
@@ -30,7 +31,7 @@ async function gzipJson(value: unknown): Promise<Blob> {
 }
 
 type ChannelRef = { releaseId: string; reportPeriod: string; promotedAt: string };
-type ChannelPointer = { current: ChannelRef | null; previous: ChannelRef | null };
+type ChannelPointer = { current: ChannelRef | null; previous: ChannelRef | null; baseline?: ChannelRef | null; baselineUnavailable?: boolean };
 
 type ReleaseManifest = {
   releaseId: string;
@@ -166,31 +167,31 @@ export default function DataReleasesClient() {
   };
 
   const refresh = useCallback(async () => {
-    setLoading(true);
-    const [releasesRes, auditRes] = await Promise.all([
-      fetch("/api/admin/releases"),
-      fetch("/api/admin/audit-log"),
-    ]);
+    try {
+      const [releasesRes, auditRes] = await Promise.all([
+        fetch("/api/admin/releases"),
+        fetch("/api/admin/audit-log"),
+      ]);
 
-    if (releasesRes.ok) {
-      const data = (await releasesRes.json()) as {
-        releases: ReleaseManifest[];
-        channels: { dev: ChannelPointer; preview: ChannelPointer; production: ChannelPointer };
-      };
-      setReleases(data.releases);
-      setChannels(data.channels);
-    }
+      if (releasesRes.ok) {
+        const data = (await releasesRes.json()) as {
+          releases: ReleaseManifest[];
+          channels: { dev: ChannelPointer; preview: ChannelPointer; production: ChannelPointer };
+        };
+        setReleases(data.releases);
+        setChannels(data.channels);
+      }
 
-    if (auditRes.ok) {
-      const data = (await auditRes.json()) as { entries: AuditEntry[] };
-      setAuditEntries(data.entries);
-    }
+      if (auditRes.ok) {
+        const data = (await auditRes.json()) as { entries: AuditEntry[] };
+        setAuditEntries(data.entries);
+      }
 
-    setLoading(false);
+    } finally { setLoading(false); }
   }, []);
 
   useEffect(() => {
-    refresh();
+    void refresh().catch(() => setActionMessage("Error: could not load data releases. Please reload."));
   }, [refresh]);
 
   const handleUpload = async (event: React.FormEvent) => {
@@ -296,28 +297,36 @@ export default function DataReleasesClient() {
     refresh();
   };
 
-  const publish = async (releaseId: string, channel: "dev" | "preview" | "production") => {
-    if (channel === "production") {
-      const ok = window.confirm(
-        `Promote release "${releaseId}" to PRODUCTION? This immediately affects live users.`,
-      );
-      if (!ok) return;
+  const [pendingAction, setPendingAction] = useState<PointerAction | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [confirmationError, setConfirmationError] = useState<string | null>(null);
+  const actionInFlight = useRef(false);
+  const confirmPointerAction = async () => {
+    if (!pendingAction || actionInFlight.current) return;
+    actionInFlight.current = true;
+    setActionBusy(true);
+    setConfirmationError(null);
+    const { kind, channel, releaseId } = pendingAction;
+    try {
+      const response = await fetch(`/api/admin/releases/${kind === "publish" ? "publish" : "baseline"}`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ channel, releaseId: kind === "clear" ? null : releaseId }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.message || "Failed to update pointer");
+      // Apply the successful response immediately; a failed audit refresh must
+      // never leave Confirm enabled for a mutation which already succeeded.
+      setChannels((previous) => previous ? { ...previous, [channel]: body.pointer } : previous);
+      setPendingAction(null);
+      setActionMessage(`${CHANNEL_LABELS[channel]} ${kind === "publish" ? "current dataset" : "baseline"} ${kind === "clear" ? "cleared" : `set to ${releaseId}`}.`);
+      try { await refresh(); }
+      catch { setActionMessage("Pointer updated. Could not refresh the list; reload to retry."); }
+    } catch (error) {
+      setConfirmationError(error instanceof Error ? error.message : "Failed to update pointer");
+    } finally {
+      actionInFlight.current = false;
+      setActionBusy(false);
     }
-
-    const res = await fetch("/api/admin/releases/publish", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ releaseId, channel }),
-    });
-
-    const body = await res.json();
-    if (!res.ok) {
-      setActionMessage(`Error: ${body.message}`);
-      return;
-    }
-
-    setActionMessage(`Release "${releaseId}" published to ${channel}.`);
-    refresh();
   };
 
   const downloadRelease = async (releaseId: string) => {
@@ -357,21 +366,21 @@ export default function DataReleasesClient() {
 
       {/* Channel status */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        {(["dev", "preview", "production"] as const).map((channel) => {
+        {CHANNELS.map((channel) => {
           const pointer = channels?.[channel];
           return (
             <div key={channel} className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">
                 {channel}
               </h2>
-              <p className="mt-2 text-lg font-medium text-slate-900">
-                {pointer?.current?.releaseId ?? "— none published —"}
-              </p>
-              {pointer?.previous ? (
-                <p className="mt-1 text-xs text-slate-400">
-                  previous: {pointer.previous.releaseId}
-                </p>
-              ) : null}
+              <dl className="mt-3 space-y-3 text-sm">
+                {(["current", "baseline", "previous"] as const).map((role) => (
+                  <div key={role}>
+                    <dt className="text-xs font-medium capitalize text-slate-500">{role}</dt>
+                    <dd className="mt-1 break-all font-mono text-xs text-slate-800">{role === "baseline" && pointer?.baselineUnavailable ? "Temporarily unavailable" : pointer?.[role]?.releaseId ?? "Not configured"}</dd>
+                  </div>
+                ))}
+              </dl>
             </div>
           );
         })}
@@ -539,7 +548,8 @@ export default function DataReleasesClient() {
         {loading ? (
           <p className="mt-2 text-sm text-slate-500">Loading…</p>
         ) : (
-          <table className="mt-4 w-full text-left text-sm">
+          <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[900px] text-left text-sm [&_th]:whitespace-nowrap [&_th]:pr-4 [&_td]:pr-4 [&_th:last-child]:pr-0 [&_td:last-child]:pr-0">
             <thead>
               <tr className="border-b border-slate-200 text-slate-500">
                 <th className="py-2">Release ID</th>
@@ -556,8 +566,9 @@ export default function DataReleasesClient() {
                 const isEditingDisplayName = editingDisplayNameId === r.releaseId;
                 return (
                   <tr key={r.releaseId} className="border-b border-slate-100">
-                    <td className="py-2 font-mono text-xs">
+                    <td className="min-w-[200px] max-w-[280px] break-words py-3 font-mono text-xs">
                       {r.releaseId}
+                      <PointerTags releaseId={r.releaseId} channels={channels} />
                       {isMock ? (
                         <span className="ml-2 rounded bg-purple-100 px-1.5 py-0.5 text-[10px] font-semibold text-purple-700">
                           MOCK
@@ -613,49 +624,10 @@ export default function DataReleasesClient() {
                           r.recordCounts.socialMediaSummary}
                     </td>
                     <td className="py-2 text-right">
-                      <div className="flex items-center justify-end gap-1">
-                        {!isMock ? (
-                          <>
-                            <button
-                              className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                              onClick={() =>
-                                setEditingDisplayNameId(isEditingDisplayName ? null : r.releaseId)
-                              }
-                              title="Edit display name"
-                            >
-                              <Pencil size={15} />
-                            </button>
-                            <button
-                              className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                              onClick={() => downloadRelease(r.releaseId)}
-                              title="Download release JSON"
-                            >
-                              <DownloadIcon size={15} />
-                            </button>
-                          </>
-                        ) : null}
-                        <button
-                          className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                          onClick={() => publish(r.releaseId, "dev")}
-                          title="Publish → Dev"
-                        >
-                          <FlaskConical size={15} />
-                        </button>
-                        <button
-                          className="rounded p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                          onClick={() => publish(r.releaseId, "preview")}
-                          title="Publish → Preview"
-                        >
-                          <Eye size={15} />
-                        </button>
-                        <button
-                          className="rounded p-1.5 text-amber-700 hover:bg-amber-50"
-                          onClick={() => publish(r.releaseId, "production")}
-                          title="Promote → Production"
-                        >
-                          <Rocket size={15} />
-                        </button>
-                      </div>
+                      <ReleaseActions releaseId={r.releaseId} channels={channels} disabled={actionBusy}
+                        onEdit={() => setEditingDisplayNameId(isEditingDisplayName ? null : r.releaseId)}
+                        onDownload={() => { void downloadRelease(r.releaseId).catch(() => setActionMessage("Error: download failed. Please retry.")); }}
+                        onPointerAction={(action) => { setConfirmationError(null); setPendingAction(action); }} />
                     </td>
                   </tr>
                 );
@@ -669,6 +641,7 @@ export default function DataReleasesClient() {
               ) : null}
             </tbody>
           </table>
+          </div>
         )}
       </section>
 
@@ -706,6 +679,8 @@ export default function DataReleasesClient() {
           </tbody>
         </table>
       </section>
+      {pendingAction && <PointerConfirmation action={pendingAction} busy={actionBusy} error={confirmationError}
+        onCancel={() => { if (!actionInFlight.current) setPendingAction(null); }} onConfirm={confirmPointerAction} />}
       </main>
     </div>
   );

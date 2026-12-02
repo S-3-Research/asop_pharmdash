@@ -1,3 +1,4 @@
+import { loadBaseline } from "@/lib/baseline";
 import { NextResponse } from "next/server";
 
 import { authError, requireAuthenticatedActor } from "@/app/api/admin/_auth";
@@ -35,6 +36,7 @@ export async function GET() {
       subPageDataMap["top-products"];
 
     return NextResponse.json({
+      baseline: await loadBaseline(ctx, async () => []),
       title,
       summary,
       categories,
@@ -57,6 +59,9 @@ export async function GET() {
 
   const release = await fetchReleaseData(ctx.releaseId);
   const listings = await fetchTopProductsListings(ctx.releaseId);
+  const baseline = await loadBaseline(ctx, async (id) => (await fetchTopProductsListings(id)).map(
+    ({ id, source, primaryCategory, secondaryCategory, reportingPeriodId }) => ({ id, source, primaryCategory, secondaryCategory, reportingPeriodId }),
+  ));
   const reportingPeriodId = ctx.reportingPeriodId;
   // Admin-configured, end-user-facing label (see lib/releases.ts
   // `setReleaseDisplayName`) — falls back to the formatted internal code
@@ -73,6 +78,7 @@ export async function GET() {
   const drillablePieData = buildDrillablePieData(listings);
 
   return NextResponse.json({
+    baseline,
     title: "Top Products",
     summary: "Track category volume, product trend and top-ranked products.",
     categories,

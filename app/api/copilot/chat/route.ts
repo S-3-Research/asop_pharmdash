@@ -81,6 +81,7 @@ function buildSystemPrompt(
           ? `${ctx.reportingPeriod} (format: <year>-RPT-<n>, the n-th reporting period of that year; a rolling 3-month window. Refer to periods by this identifier only — never by concrete calendar dates.)`
           : "unknown (data not loaded)"
     }`,
+    `Comparison baseline: ${ctx.comparison?.status === "available" ? `${ctx.comparison.label} (release ${ctx.comparison.releaseId})` : ctx.comparison?.status === "unavailable" ? "temporarily unavailable" : "not configured"}. Compare only to this explicit baseline under identical filters. Never infer comparison values from publication history. Missing values and zero denominators have no percentage.`,
     `Active Filters: ${
       ctx.filters.categories.length > 0
         ? ctx.filters.categories.join(", ")

@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useEffect } from "react";
+import { useMemo, useRef, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Highcharts from "highcharts";
 
@@ -44,6 +44,38 @@ export function ListingTrendChart({
   currentPeriodLabel,
   periodLabels,
 }: ListingTrendChartProps) {
+  const [chartType, setChartType] = useState<"column" | "line">("column");
+  const [selectedType, setSelectedType] = useState<"column" | "line">("column");
+  const [fadingOut, setFadingOut] = useState(false);
+  const [transitionEnabled, setTransitionEnabled] = useState(false);
+  const switchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => () => {
+    if (switchTimer.current !== null) clearTimeout(switchTimer.current);
+  }, []);
+
+  const switchChartType = (next: "column" | "line", keyboard: boolean) => {
+    if (switchTimer.current !== null) clearTimeout(switchTimer.current);
+    switchTimer.current = null;
+    setSelectedType(next);
+    chartCompRef.current?.chart?.tooltip?.hide(0);
+    const instant = keyboard || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setTransitionEnabled(!instant);
+    if (instant || next === chartType) {
+      setFadingOut(false);
+      setChartType(next);
+      return;
+    }
+    // Retarget the opacity transition on repeat clicks. Replace the series
+    // only once hidden, then fade in without Highcharts' grow/draw animation.
+    setFadingOut(true);
+    switchTimer.current = setTimeout(() => {
+      setChartType(next);
+      setFadingOut(false);
+      switchTimer.current = null;
+    }, 100);
+  };
+
   // See total-domain-card.tsx for why this ResizeObserver+reflow is needed.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const chartCompRef = useRef<any>(null);
@@ -86,9 +118,9 @@ export function ListingTrendChart({
   useWidgetData(
     "top-products-trend",
     periodCounts,
-    "Bar chart of illegal listing volume per reporting period, one bar series per drug category. " +
+    `${chartType === "line" ? "Multi-line" : "Bar"} chart of illegal listing volume per reporting period, one series per drug category (or per product when a category is selected). ` +
       "The data points here are the total listing counts per reporting period (all categories combined) after the page's category filter. " +
-      "Data source: listing records in the published data release, grouped by reporting period.",
+      "Data source: separate Current and configured Baseline release snapshots, counted under the same category filter. Slots stay separate even when both releases share a reporting period.",
   );
 
   const options = useMemo((): Highcharts.Options => {
@@ -100,16 +132,15 @@ export function ListingTrendChart({
       name: string,
       color: string,
       counts: number[],
-    ): Highcharts.SeriesColumnOptions {
-      return { type: "column", name, color, data: counts };
+    ): Highcharts.SeriesColumnOptions | Highcharts.SeriesLineOptions {
+      return { type: chartType, name, color, data: counts };
     }
 
-    const colorByName = new Map(categories.map((c) => [c.name, c.color ?? FALLBACK_COLOR]));
-
-    const series: Highcharts.SeriesColumnOptions[] = selectedPrimaryName
+    const series: (Highcharts.SeriesColumnOptions | Highcharts.SeriesLineOptions)[] = selectedPrimaryName
       ? // Specific category → one series per secondary product
-        [...new Set(filteredListings.map((l) => l.secondaryCategory))].map((prod) => {
-          const color = colorByName.get(selectedPrimaryName) ?? FALLBACK_COLOR;
+        [...new Set(filteredListings.map((l) => l.secondaryCategory))].sort().map((prod, index) => {
+          const palette = Highcharts.getOptions().colors ?? [];
+          const color = String(palette[index % palette.length] ?? FALLBACK_COLOR);
           const counts = validKeys.map(
             (q) =>
               filteredListings.filter(
@@ -132,7 +163,8 @@ export function ListingTrendChart({
 
     return {
       chart: {
-        type: "column",
+        type: chartType,
+        animation: false,
         backgroundColor: "transparent",
         style: CHART_STYLE,
       },
@@ -144,6 +176,8 @@ export function ListingTrendChart({
         labels: { rotation: 0, style: { color: "#6b7280", fontSize: "11px" } },
       },
       yAxis: {
+        min: 0,
+        allowDecimals: false,
         title: { text: undefined },
         gridLineColor: "#e5e7eb",
         gridLineDashStyle: "Dash",
@@ -157,6 +191,8 @@ export function ListingTrendChart({
       credits: { enabled: false },
       accessibility: { enabled: false },
       plotOptions: {
+        series: { animation: false },
+        line: { lineWidth: 2, marker: { enabled: true, radius: 4 } },
         column: { borderRadius: 3, borderWidth: 0, groupPadding: 0.12, pointPadding: 0.05 },
       },
       tooltip: {
@@ -195,7 +231,7 @@ export function ListingTrendChart({
       },
       series,
     };
-  }, [filteredListings, allRptPeriodKeys, selectedPrimaryName, categories, labelFor]);
+  }, [filteredListings, allRptPeriodKeys, selectedPrimaryName, categories, labelFor, chartType]);
 
   return (
     <DashboardCard
@@ -204,11 +240,24 @@ export function ListingTrendChart({
       subtitleClassName="py-1"
       className="p-5 h-full"
     >
-      <div ref={chartWrapRef} className="min-h-0 flex-1 relative">
+      <div className="mb-2 flex justify-start">
+        <div role="group" aria-label="Listing trend chart type" className="flex shrink-0 rounded-lg bg-slate-100 p-0.5">
+          {(["column", "line"] as const).map((type) => (
+            <button key={type} type="button" aria-pressed={selectedType === type}
+              onClick={(event) => switchChartType(type, event.detail === 0)}
+              className={`rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${selectedType === type ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>
+              {type === "column" ? "Bars" : "Lines"}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div ref={chartWrapRef} className="min-h-0 flex-1 relative motion-reduce:transition-none"
+        style={{ opacity: fadingOut ? 0 : 1, transitionProperty: "opacity", transitionDuration: transitionEnabled ? `${fadingOut ? 100 : 150}ms` : "0ms", transitionTimingFunction: "var(--ease-out)", pointerEvents: fadingOut ? "none" : undefined }}>
         <HighchartsReact
           ref={chartCompRef}
           highcharts={Highcharts}
           options={options}
+          updateArgs={[true, true, false]}
           containerProps={{ style: { position: "absolute", inset: 0 } }}
         />
       </div>

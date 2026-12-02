@@ -1,3 +1,4 @@
+import { loadBaseline } from "@/lib/baseline";
 import { NextResponse } from "next/server";
 
 import { authError, requireAuthenticatedActor } from "@/app/api/admin/_auth";
@@ -20,6 +21,7 @@ export async function GET() {
     // Either no release has been published to this channel yet, or the
     // built-in mock release is published — serve mock data.
     return NextResponse.json({
+      baseline: await loadBaseline(ctx, async () => []),
       domains: mockDomains,
       reportingPeriodId: "",
       reportingPeriodDisplayName: "",
@@ -29,6 +31,7 @@ export async function GET() {
 
   const release = await fetchReleaseData(ctx.releaseId);
   const domains = mapReleaseDomains(release.domains, ctx.pointer.current!.reportPeriod);
+  const baseline = await loadBaseline(ctx, async (id, period) => mapReleaseDomains((await fetchReleaseData(id)).domains, period));
   const categoryOptions = buildDomainCategoryRegistry(release.domains);
   // Full internal-code -> display-name map across ALL known releases — the
   // Total Domain trend chart and Domain Examples' expanded detail both need
@@ -37,6 +40,7 @@ export async function GET() {
 
   return NextResponse.json({
     domains,
+    baseline,
     categoryOptions,
     // Straight from the channel pointer's release name — not derived from rows
     reportingPeriodId: ctx.reportingPeriodId,

@@ -1,5 +1,6 @@
 "use client";
 
+import { productRanks, metricChange, type ComparisonMeta } from "@/lib/comparison";
 import { useMemo } from "react";
 
 import type { ApiListing, RankedItem } from "../../types";
@@ -8,6 +9,8 @@ import { useWidgetData } from "../../copilot/copilot-context";
 
 interface TopProductsRankedProps {
   filteredListings: ApiListing[];
+  baselineListings: ApiListing[] | null;
+  baseline?: ComparisonMeta;
   selectedPrimaryName: string | null;
   /** Label for the most recent rpt. period present in the dataset */
   currentPeriodLabel: string;
@@ -15,6 +18,8 @@ interface TopProductsRankedProps {
 
 export function TopProductsRanked({
   filteredListings,
+  baselineListings,
+  baseline,
   selectedPrimaryName,
   currentPeriodLabel,
 }: TopProductsRankedProps) {
@@ -28,17 +33,25 @@ export function TopProductsRanked({
     for (const l of filteredListings) {
       counts[l.secondaryCategory] = (counts[l.secondaryCategory] ?? 0) + 1;
     }
+    const currentRanks = productRanks(filteredListings);
+    const baselineRanks = baselineListings === null ? null : productRanks(baselineListings);
     return Object.entries(counts)
-      .sort(([, a], [, b]) => b - a)
+      .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
       .slice(0, 5)
-      .map(([name, count]) => ({
-        id: name,
-        name: displayName(name),
-        value: `${count} listings`,
-        change: null,
-        direction: null,
-      }));
-  }, [filteredListings]);
+      .map(([name, count]) => {
+        const previousRank = baselineRanks?.get(name);
+        const movement = previousRank == null ? null : previousRank - currentRanks.get(name)!;
+        const rankLabel = baselineRanks === null ? "" : movement === null
+          ? " · new to baseline ranking"
+          : ` · rank ${movement > 0 ? "↑" : movement < 0 ? "↓" : "→"}${Math.abs(movement)}`;
+        return {
+          id: name,
+          name: displayName(name),
+          value: `${count} listings${rankLabel}`,
+          ...metricChange(count, baselineListings?.filter((row) => row.secondaryCategory === name).length, baseline),
+        };
+      });
+  }, [filteredListings, baselineListings, baseline]);
 
   // Report the FULL product ranking (not just the top-5 shown on screen)
   const allCounts = useMemo(() => {
@@ -46,9 +59,12 @@ export function TopProductsRanked({
     for (const l of filteredListings)
       counts[l.secondaryCategory] = (counts[l.secondaryCategory] ?? 0) + 1;
     return Object.entries(counts)
-      .sort(([, a], [, b]) => b - a)
-      .map(([label, value]) => ({ label: displayName(label), value }));
-  }, [filteredListings]);
+      .sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+      .map(([label, value]) => {
+        const change = metricChange(value, baselineListings?.filter((row) => row.secondaryCategory === label).length, baseline);
+        return { label: displayName(label), value: `${value} listings; volume change ${change.direction ?? ""} ${change.change ?? "n/a"}` };
+      });
+  }, [filteredListings, baselineListings, baseline]);
   useWidgetData(
     "top-products-ranked",
     allCounts,
@@ -64,7 +80,7 @@ export function TopProductsRanked({
           ? `${selectedPrimaryName} — Top Products`
           : "Top 5 Ranked Products"
       }
-      subtitle={`Listings by product · ${currentPeriodLabel}`}
+      subtitle={`Listings by product · ${currentPeriodLabel} · % change vs baseline`}
       items={rankedItems}
     />
   );

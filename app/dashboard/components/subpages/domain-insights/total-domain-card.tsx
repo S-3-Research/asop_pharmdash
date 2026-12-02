@@ -17,13 +17,16 @@ const HighchartsReact = dynamic(() => import("highcharts-react-official"), {
 
 interface TotalDomainCardProps {
   domains: Domain[];
+  baselineDomains: Domain[] | null;
+  baselineLabel?: string;
+  reportingPeriodId?: string;
   /** Admin-configured display name per internal reporting-period code (see
    *  lib/releases.ts `getReportPeriodDisplayMap`) — covers every period, not
    *  just the current one, so historical bars/tooltips are labeled too. */
   periodLabels?: Record<string, string>;
 }
 
-export function TotalDomainCard({ domains, periodLabels = {} }: TotalDomainCardProps) {
+export function TotalDomainCard({ domains, baselineDomains, baselineLabel, reportingPeriodId, periodLabels = {} }: TotalDomainCardProps) {
   // Chart instance ref + ResizeObserver: highcharts-react-official only
   // sizes the chart once at mount time from the container's clientHeight,
   // which can be 0/stale if the flex/grid layout hasn't finished resolving
@@ -59,28 +62,30 @@ export function TotalDomainCard({ domains, periodLabels = {} }: TotalDomainCardP
   // hardcoded constant, so this automatically tracks whatever release is
   // published to the active channel.
   const currentRptPeriod = useMemo(() => {
+    if (reportingPeriodId) return reportingPeriodId;
     const keys = [...new Set(domains.map((d) => d.reportingPeriodId))].sort();
     return keys[keys.length - 1] ?? "";
-  }, [domains]);
+  }, [domains, reportingPeriodId]);
 
   const { count, pctChange, noPriorData, options } = useMemo(
-    () => buildTotalDomainChart(domains, currentRptPeriod, periodLabels),
-    [domains, currentRptPeriod, periodLabels],
+    () => buildTotalDomainChart(domains, currentRptPeriod, periodLabels, baselineDomains, baselineLabel),
+    [domains, currentRptPeriod, periodLabels, baselineDomains, baselineLabel],
   );
 
   useWidgetData(
     "domain-total",
     [
+      { label: "Baseline domains (same filter)", value: baselineDomains?.length ?? "n/a" },
       { label: "Total Domains (current period)", value: count },
       { label: "Live", value: domains.filter((d) => d.isLive).length },
       {
-        label: "Change vs prior period",
+        label: "Change vs configured baseline",
         value: pctChange !== null ? `${pctChange}%` : "n/a",
       },
     ],
     "Bar chart of total seller domains detected, one bar per reporting period (x-axis), with a second 'Live' bar series showing how many of those were still active. " +
       "Data source: the published data release's domain records, counted by reportingPeriodId after applying the page's category filter. " +
-      "The % change compares the current period's bar against the immediately prior period's bar; 'n/a' means no prior-period data exists in this release.",
+      "The % change compares the current release with the explicitly configured baseline under the same category filter; n/a means missing comparison data or a zero baseline count.",
   );
 
   const isUp = pctChange !== null && pctChange >= 0;
@@ -115,7 +120,7 @@ export function TotalDomainCard({ domains, periodLabels = {} }: TotalDomainCardP
           </span>
         </div>
         {noPriorData ? null : (
-          <p className="text-xs text-slate-400 mb-2">vs prior rpt. period</p>
+          <p className="text-xs text-slate-400 mb-2">vs baseline · {baselineLabel}</p>
         )}
         <div ref={chartWrapRef} className="-mx-4 min-h-0 flex-1 relative">
           <HighchartsReact

@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useState, useMemo } from "react";
 import useSWR from "swr";
 
+import { comparisonMeta, filterListings } from "@/lib/comparison";
+import { getCategoryColor } from "@/lib/category-color";
 import type { ApiListing, CategoryOption, PieChartNodeData } from "../types";
 import { CategoryDropdown } from "../ui/category-dropdown";
 import { useCopilot } from "../copilot/copilot-context";
@@ -15,10 +17,13 @@ import { ProductDistribution } from "./top-products/distribution";
 import { MethodologyCard } from "./top-products/methodology-card";
 import { OverallSummaryStrip } from "./top-products/overall-summary-strip";
 import { formatRptPeriodLabel, parseRptPeriodKey } from "./top-products/config";
+import { PageHeading } from "../ui/page-heading";
+import { ComparisonNote } from "../ui/comparison-note";
 import { PageLoadingState, PageErrorState } from "../ui/page-state";
 
 // ── API response shape ────────────────────────────────────────────────────────
 interface TopProductsPayload {
+  baseline?: import("@/lib/comparison").BaselineData<ApiListing[]>;
   title: string;
   summary: string;
   categories: CategoryOption[];
@@ -62,10 +67,20 @@ export function TopProductsSubpage() {
 
   // Filter listings by selected category
   const filteredListings = useMemo((): ApiListing[] => {
-    if (!data?.listings) return [];
-    if (!selectedPrimaryName) return data.listings;
-    return data.listings.filter((l) => l.primaryCategory === selectedPrimaryName);
+    const rows = data?.listings ?? [];
+    return filterListings(rows, selectedPrimaryName);
   }, [data?.listings, selectedPrimaryName]);
+
+  const filteredBaseline = useMemo(() => {
+    const rows = data?.baseline?.data;
+    if (!rows) return null;
+    return filterListings(rows, selectedPrimaryName);
+  }, [data?.baseline, selectedPrimaryName]);
+  // Comparison chart uses separate slots even when two versions share a period.
+  const comparisonListings = useMemo(() => [
+    ...(filteredBaseline ?? []).map((row) => ({ ...row, reportingPeriodId: "baseline" })),
+    ...filteredListings.map((row) => ({ ...row, reportingPeriodId: "current" })),
+  ], [filteredBaseline, filteredListings]);
 
   // Derived from full dataset so x-axis stays stable across filter changes
   const allRptPeriodKeys = useMemo((): string[] => {
@@ -113,6 +128,7 @@ export function TopProductsSubpage() {
   // ── Sync page context ────────────────────────────────────────────────────
   useEffect(() => {
     updatePageContext({
+      comparison: comparisonMeta(data?.baseline),
       page: "top-products",
       pageTitle: "Top Products",
       // Reporting period straight from the release name (channel pointer).
@@ -143,16 +159,14 @@ export function TopProductsSubpage() {
         },
       ],
     });
-  }, [updatePageContext, selectedPrimaryName, filteredListings, data?.reportingPeriodId, currentPeriodLabel, realCategories]);
+  }, [updatePageContext, data?.baseline, selectedPrimaryName, filteredListings, data?.reportingPeriodId, currentPeriodLabel, realCategories]);
 
   return (
     <section>
-      <div className="mb-4">
-        <h2 className="text-xl font-bold text-slate-800">Overview</h2>
-        <p className="mt-1 text-sm text-slate-500">
+      {data && <ComparisonNote baseline={data.baseline} />}
+      <PageHeading title="Overview">
           The data provided here from ASOP Global Foundation and S-3 Research initially covers two categories of medicines: cancer and metabolic disease.
-        </p>
-      </div>
+      </PageHeading>
 
       {/* Persistent, all-category snapshot — deliberately independent of the
           category filter below, so it always reflects the full dataset. */}
@@ -189,6 +203,8 @@ export function TopProductsSubpage() {
         <div className="col-span-12 flex flex-col gap-6 lg:col-span-6">
           <MetricsRow
             filteredListings={filteredListings}
+            baselineListings={filteredBaseline}
+            baseline={data.baseline}
             selectedPrimaryName={selectedPrimaryName}
             currentPeriodLabel={currentPeriodLabel}
           />
@@ -203,6 +219,8 @@ export function TopProductsSubpage() {
             >
               <TopProductsRanked
                 filteredListings={filteredListings}
+                baselineListings={filteredBaseline}
+                baseline={data.baseline}
                 selectedPrimaryName={selectedPrimaryName}
                 currentPeriodLabel={currentPeriodLabel}
               />
@@ -225,12 +243,12 @@ export function TopProductsSubpage() {
             }}
           >
             <ListingTrendChart
-              filteredListings={filteredListings}
-              allRptPeriodKeys={allRptPeriodKeys}
+              filteredListings={comparisonListings}
+              allRptPeriodKeys={filteredBaseline === null ? ["current"] : ["baseline", "current"]}
               selectedPrimaryName={selectedPrimaryName}
-              categories={realCategories}
+              categories={[...new Set([...realCategories.map((c) => c.name), ...(data.baseline?.data ?? []).map((row) => row.primaryCategory)])].map((name) => ({ id: name, name, color: getCategoryColor(name) }))}
               currentPeriodLabel={currentPeriodLabel}
-              periodLabels={data.reportingPeriodLabels ?? {}}
+              periodLabels={{ current: `Current · ${currentPeriodLabel}`, baseline: `Baseline · ${data.baseline?.label ?? ""}` }}
             />
           </SelectableCard>
           </div>

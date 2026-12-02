@@ -2,6 +2,7 @@
 
 import { useState, useMemo, useEffect, useCallback } from "react";
 
+import { comparisonMeta, filterDomains } from "@/lib/comparison";
 import useSWR from "swr";
 import type { DomainApiPayload, DomainWithMatch } from "../types";
 import { MultiCategoryDropdown } from "../ui/multi-category-dropdown";
@@ -18,6 +19,8 @@ import { TrafficChart }       from "./domain-insights/traffic-chart";
 import { HeatmapCard }        from "./domain-insights/heatmap-card";
 import { DomainExamplesCard } from "./domain-insights/domain-examples-card";
 import { SelectableCard }     from "../ui/selectable-card";
+import { PageHeading } from "../ui/page-heading";
+import { ComparisonNote } from "../ui/comparison-note";
 import { PageLoadingState, PageErrorState } from "../ui/page-state";
 
 const fetcher = (url: string) =>
@@ -56,6 +59,12 @@ export function DomainInsightsSubpage() {
       .filter((d) => d.matchCount > 0);
   }, [data?.domains, selectedCategories]);
 
+  const filteredBaseline = useMemo(() => {
+    const domains = data?.baseline?.data;
+    if (!domains) return null;
+    return filterDomains(domains, selectedCategories);
+  }, [data?.baseline, selectedCategories]);
+
   // Dynamically derived from the full (unfiltered) dataset so the dropdown
   // always offers every category present in the current release, not a
   // hardcoded 4-value list.
@@ -88,6 +97,7 @@ export function DomainInsightsSubpage() {
   useEffect(() => {
     const live = filteredDomains.filter((d) => d.isLive).length;
     updatePageContext({
+      comparison: comparisonMeta(data?.baseline),
       page: "domain-insights",
       pageTitle: "Domain Insights",
       // Reporting period straight from the release name (channel pointer).
@@ -107,18 +117,16 @@ export function DomainInsightsSubpage() {
         { label: "Inactive", value: filteredDomains.length - live },
       ],
     });
-  }, [updatePageContext, selectedCategories, filteredDomains, data?.reportingPeriodId, data?.reportingPeriodDisplayName, categoryOptions]);
+  }, [updatePageContext, data?.baseline, selectedCategories, filteredDomains, data?.reportingPeriodId, data?.reportingPeriodDisplayName, categoryOptions]);
 
   return (
     <section>
+      {data && <ComparisonNote baseline={data.baseline} />}
       {/* ── Header ── */}
-      <div className="mb-4">
-        <h2 className="text-xl font-bold text-slate-800">Domain Insights</h2>
-        <p className="mt-1 text-sm text-slate-500">
+      <PageHeading title="Domain Insights">
           Monitoring and analysis of seller domains across registrars,
           platforms, and geographies.
-        </p>
-      </div>
+      </PageHeading>
 
       {/* Persistent, all-category snapshot — deliberately independent of the
           category filter below, so it always reflects the full dataset
@@ -166,7 +174,7 @@ export function DomainInsightsSubpage() {
                 description: "Bar chart comparing total rogue domains detected against how many are still live, one bar pair per reporting period. Use it to see whether rogue-domain activity is growing or shrinking period over period.",
               }}
             >
-              <TotalDomainCard domains={filteredDomains} periodLabels={data?.reportingPeriodLabels ?? {}} />
+              <TotalDomainCard domains={filteredDomains} baselineDomains={filteredBaseline} baselineLabel={data?.baseline?.label} reportingPeriodId={data?.reportingPeriodId} periodLabels={data?.reportingPeriodLabels ?? {}} />
             </SelectableCard>
 
             <SelectableCard

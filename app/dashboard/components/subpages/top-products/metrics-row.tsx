@@ -1,5 +1,6 @@
 "use client";
 
+import { metricChange, type ComparisonMeta } from "@/lib/comparison";
 import { useMemo } from "react";
 
 import type { ApiListing, MetricCardData } from "../../types";
@@ -9,6 +10,8 @@ import { useWidgetData } from "../../copilot/copilot-context";
 
 interface MetricsRowProps {
   filteredListings: ApiListing[];
+  baselineListings: ApiListing[] | null;
+  baseline?: ComparisonMeta;
   selectedPrimaryName: string | null;
   /** Label for the most recent rpt. period present in the dataset */
   currentPeriodLabel: string;
@@ -26,7 +29,7 @@ function SelectableMetric({
 }) {
   useWidgetData(
     `top-products-${item.id}`,
-    [{ label: item.label, value: item.value }],
+    [{ label: item.label, value: item.value }, { label: item.changeLabel ?? "Comparison", value: item.change === null ? "n/a" : `${item.direction}: ${item.change}` }],
     prompt,
   );
   return (
@@ -44,7 +47,7 @@ function SelectableMetric({
   );
 }
 
-export function MetricsRow({ filteredListings, selectedPrimaryName, currentPeriodLabel }: MetricsRowProps) {
+export function MetricsRow({ filteredListings, baselineListings, baseline, selectedPrimaryName }: MetricsRowProps) {
   const metrics = useMemo((): MetricCardData[] => {
     const total = filteredListings.length;
     const online = filteredListings.filter((l) => l.source === "online").length;
@@ -55,25 +58,22 @@ export function MetricsRow({ filteredListings, selectedPrimaryName, currentPerio
         id: "total-listings",
         label: "Total Product Listings",
         value: total.toLocaleString(),
-        change: null,
-        direction: null,
+        ...metricChange(total, baselineListings?.length, baseline),
       },
       {
         id: "online-listings",
         label: "Online Listings",
         value: online.toLocaleString(),
-        change: null,
-        direction: null,
+        ...metricChange(online, baselineListings?.filter((l) => l.source === "online").length, baseline),
       },
       {
         id: "social-listings",
         label: "Social Listings",
         value: social.toLocaleString(),
-        change: null,
-        direction: null,
+        ...metricChange(social, baselineListings?.filter((l) => l.source === "social").length, baseline),
       },
     ];
-  }, [filteredListings, selectedPrimaryName, currentPeriodLabel]);
+  }, [filteredListings, baselineListings, baseline]);
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

@@ -90,6 +90,8 @@ export interface ChannelRef {
 export interface ChannelPointer {
   current: ChannelRef | null;
   previous: ChannelRef | null;
+  baseline?: ChannelRef | null;
+  baselineUnavailable?: boolean;
 }
 
 export interface ReleaseManifest {
@@ -113,7 +115,7 @@ export interface ReleaseManifest {
 export interface AuditLogEntry {
   time: string;
   actor: string;
-  action: "upload" | "publish_dev" | "publish_preview" | "promote_production" | "rollback";
+  action: "set_baseline" | "clear_baseline" | "upload" | "publish_dev" | "publish_preview" | "promote_production" | "rollback";
   releaseId: string;
   channel?: ChannelName;
   details?: Record<string, unknown>;
@@ -252,13 +254,25 @@ export async function readChannel(channel: ChannelName): Promise<ChannelPointer>
     current: null,
     previous: null,
   };
+  // Independent objects prevent concurrent publishing and baseline edits from
+  // overwriting each other across server instances. Missing objects are valid.
+  try {
+    const stored = await downloadJson<{ baseline: ChannelRef | null }>(`channels/${channel}.baseline.json`);
+    const baseline = stored?.baseline ?? null;
+    if (baseline && (typeof baseline.releaseId !== "string" || !/^[a-zA-Z0-9-]+$/.test(baseline.releaseId) || typeof baseline.reportPeriod !== "string")) throw new Error("Invalid baseline pointer");
+    pointer.baseline = baseline;
+  } catch (error) {
+    console.error("Baseline pointer unavailable", channel, error);
+    pointer.baseline = null;
+    pointer.baselineUnavailable = true;
+  }
   channelCache.set(channel, { value: pointer, expiresAt: now + CHANNEL_CACHE_TTL_MS });
   return pointer;
 }
 
 /** Invalidates the short-lived channel cache; called after Promote/Rollback
  *  so the change is visible immediately rather than waiting out the TTL. */
-function invalidateChannelCache(channel: ChannelName): void {
+export function clearChannelCache(channel: ChannelName): void {
   channelCache.delete(channel);
 }
 
@@ -290,7 +304,7 @@ export async function setChannelRelease(
   };
 
   await uploadJson(channelPath(channel), next);
-  invalidateChannelCache(channel);
+  clearChannelCache(channel);
 
   await appendAuditLog({
     time: now,
@@ -300,7 +314,7 @@ export async function setChannelRelease(
     channel,
   });
 
-  return next;
+  return readChannel(channel);
 }
 
 // ---------------------------------------------------------------------------

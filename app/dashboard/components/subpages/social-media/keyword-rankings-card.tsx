@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ArrowUp } from "lucide-react";
+import { ArrowUp, ArrowDown, Minus } from "lucide-react";
 
 import type { SocialKeywordRanking } from "../../types";
 import { useWidgetData } from "../../copilot/copilot-context";
@@ -35,7 +35,7 @@ export function KeywordRankingsCard({ rankings, onlyAccountBasedData }: KeywordR
       label: r.keyword,
       value: `${r.signalCount} selling posts/comments${r.growthRate != null ? ` (growth ${r.growthRate}%)` : ""}`,
     })),
-    "Paginated table ranking monitored keywords by RAW VOLUME — total selling posts/comments count — with growth rate vs the prior reporting period. " +
+    "Paginated table ranking monitored keywords by RAW VOLUME — total selling posts/comments count — with growth rate vs the configured baseline. " +
       "This ranks keywords by absolute output volume, which is different from the Keyword Performance chart on this page (which ranks by hit rate / search yield, i.e. signal share of raw search results) — a keyword can rank high here on volume alone while having a low hit rate, or vice versa. " +
       "Growth rate shows how a keyword's volume is trending period over period, which can signal emerging or declining illicit-seller activity/language for that term. " +
       "The data points here contain the COMPLETE keyword ranking (all pages), not just the visible page. " +
@@ -66,7 +66,7 @@ export function KeywordRankingsCard({ rankings, onlyAccountBasedData }: KeywordR
           <thead className="text-gray-500 border-b border-gray-100">
             <tr>
               <th className="pb-3 font-medium">Keyword</th>
-              <th className="pb-3 font-medium text-right whitespace-nowrap w-px">Selling Content</th>
+              <th className="pb-3 font-medium text-right whitespace-nowrap w-px">Selling Content / vs baseline</th>
             </tr>
           </thead>
           <tbody>
@@ -85,8 +85,8 @@ export function KeywordRankingsCard({ rankings, onlyAccountBasedData }: KeywordR
                   <span className="inline-flex items-center gap-1.5">
                     <span className="text-gray-700 font-medium text-xs">{row.signalCount}</span>
                     {row.growthRate !== null ? (
-                      <span className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold bg-emerald-50 text-emerald-600">
-                        <ArrowUp size={10} /> {row.growthRate}%
+                      <span className={`inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-semibold ${row.growthRate < 0 ? "bg-rose-50 text-rose-600" : row.growthRate === 0 ? "bg-slate-50 text-slate-600" : "bg-emerald-50 text-emerald-600"}`}>
+                        {row.growthRate > 0 ? <ArrowUp size={10} /> : row.growthRate < 0 ? <ArrowDown size={10} /> : <Minus size={10} />} {Math.abs(row.growthRate)}%
                       </span>
                     ) : (
                       <span className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium bg-gray-50 text-gray-400">

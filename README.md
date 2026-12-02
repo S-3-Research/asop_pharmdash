@@ -287,3 +287,42 @@ by that same warm instance are fast. There is currently no cross-instance/cross-
 cache (e.g. Redis) — this is a known limitation to revisit if cold-start latency becomes a
 problem in practice.
 
+
+
+### Optional comparison baselines
+
+Data Releases lets an admin select or clear a **Comparison baseline** independently
+for `dev`, `preview`, and `production`. No baseline is configured by default; existing channels
+need no migration. All three channels support the same comparison behavior.
+
+Storage objects `channels/dev.baseline.json`, `channels/preview.baseline.json`, and
+`channels/production.baseline.json` contain `{ "baseline": ChannelRef | null }`.
+Missing objects and null references both mean no comparison. `readChannel` merges
+this reference into its returned `ChannelPointer`. Separate objects keep baseline
+edits and current-release publishing from overwriting each other across instances.
+Publishing/rollback continues to update only current/previous; baseline stays fixed.
+The same release may be selected for both current and baseline (zero change).
+
+`POST /api/admin/releases/baseline` accepts `{ channel, releaseId }`; use null to
+clear. Admin authorization and target payload validation precede writes; changes
+are audited. Channel caches are invalidated locally and expire after two seconds
+on other instances. Dashboard data refreshes on navigation/reload.
+
+Domain totals, Overview listing metrics/rankings/trend, and Social metrics/keyword
+growth compare the two releases with identical filters. Current-only summaries,
+distributions, traffic histories and sample lists remain current-only. Percentage
+change is `(current - baseline) / baseline * 100`, rounded to one decimal. Missing
+comparison data, missing metric fields and zero denominators produce no percentage;
+loading failure never replaces current data or falls back to previous/mock data.
+Product ranks use competition ranking for ties; the percentage beside a product is
+listing-volume change, while its rank movement is labeled separately. Baseline
+keyword lookup uses the complete ranking, not just its top 25.
+
+Run regression checks with `npm run test:baseline`.
+
+Data Releases displays channel/role tags next to each release ID (Current,
+Baseline, Previous). The row Actions dropdown contains publishing, baseline
+selection/clearing, display-name editing and JSON download. Pointer changes require
+an explicit Confirm in a dialog showing the channel and old/new targets; Cancel
+sends no request. Already-active targets are disabled. Top channel cards are
+read-only summaries; Previous is publication history, not a comparison baseline.

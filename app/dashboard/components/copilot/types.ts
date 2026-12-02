@@ -34,6 +34,7 @@ export interface PageStat {
 }
 
 export interface PageContext {
+  comparison?: import("@/lib/comparison").ComparisonMeta;
   page: SubPageKey;
   pageTitle: string;
   /** Reporting period identifier derived from the published data release,

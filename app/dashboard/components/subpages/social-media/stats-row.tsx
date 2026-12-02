@@ -1,5 +1,6 @@
 "use client";
 
+import { metricChange, type BaselineData } from "@/lib/comparison";
 import type { MetricCardData, SocialMetrics } from "../../types";
 import { MetricCard } from "../../ui/metric-card";
 import { SelectableCard } from "../../ui/selectable-card";
@@ -7,6 +8,8 @@ import { useWidgetData } from "../../copilot/copilot-context";
 
 interface StatsRowProps {
   metrics: SocialMetrics;
+  baseline?: BaselineData<Partial<SocialMetrics>>;
+  unavailableMetrics?: (keyof SocialMetrics)[];
 }
 
 const METRIC_PROMPTS: Record<string, string> = {
@@ -41,7 +44,7 @@ const METRIC_DESCRIPTIONS: Record<string, string> = {
 function SelectableStat({ item }: { item: MetricCardData }) {
   useWidgetData(
     `social-${item.id}`,
-    [{ label: item.label, value: item.value }],
+    [{ label: item.label, value: item.value }, { label: item.changeLabel ?? "Comparison", value: item.change === null ? "n/a" : `${item.direction}: ${item.change}` }],
     METRIC_PROMPTS[item.id],
   );
   return (
@@ -59,7 +62,7 @@ function SelectableStat({ item }: { item: MetricCardData }) {
   );
 }
 
-export function StatsRow({ metrics }: StatsRowProps) {
+export function StatsRow({ metrics, baseline, unavailableMetrics = [] }: StatsRowProps) {
   const cards: MetricCardData[] = [
     {
       id: "total-raw-signals",
@@ -68,22 +71,19 @@ export function StatsRow({ metrics }: StatsRowProps) {
       // (added after some releases' aggregate tables were precomputed) —
       // fall back to 0 instead of crashing on `.toLocaleString()`.
       value: (metrics.totalRawCount ?? 0).toLocaleString(),
-      change: null,
-      direction: null,
+      ...metricChange(metrics.totalRawCount, unavailableMetrics.includes("totalRawCount") ? null : baseline?.data?.totalRawCount, baseline),
     },
     {
       id: "unique-accounts",
       label: "Unique Social Media Sellers",
       value: (metrics.uniqueAccounts ?? 0).toLocaleString(),
-      change: null,
-      direction: null,
+      ...metricChange(metrics.uniqueAccounts, unavailableMetrics.includes("uniqueAccounts") ? null : baseline?.data?.uniqueAccounts, baseline),
     },
     {
       id: "total-posts",
       label: "Total Selling Posts/Comments",
       value: (metrics.totalPosts ?? 0).toLocaleString(),
-      change: null,
-      direction: null,
+      ...metricChange(metrics.totalPosts, unavailableMetrics.includes("totalPosts") ? null : baseline?.data?.totalPosts, baseline),
     },
     {
       id: "num-interactions",
@@ -92,8 +92,7 @@ export function StatsRow({ metrics }: StatsRowProps) {
       // (added with the 2026-08-25 schema's num_comments/num_likes fields) —
       // fall back to 0 instead of crashing on `.toLocaleString()`.
       value: (metrics.numInteractions ?? 0).toLocaleString(),
-      change: null,
-      direction: null,
+      ...metricChange(metrics.numInteractions, unavailableMetrics.includes("numInteractions") ? null : baseline?.data?.numInteractions, baseline),
     },
   ];
 

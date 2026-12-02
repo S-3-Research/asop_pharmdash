@@ -1,3 +1,4 @@
+import { percentChange } from "@/lib/comparison";
 // ─── Domain Insights subpage — builder functions & constants ─────────────────
 // All chart options are derived from Domain[] at render time.
 
@@ -72,37 +73,20 @@ export function buildTotalDomainChart(
   allDomains: Domain[],
   currentRptPeriodId: string,
   periodLabels: Record<string, string> = {},
+  baselineDomains: Domain[] | null = null,
+  baselineLabel = "Baseline",
 ): TotalDomainChartResult {
-  // Prefer the admin-configured display name; fall back to the formatted
-  // internal code for any period not present in the map (see
-  // lib/releases.ts `getReportPeriodDisplayMap`).
-  const labelFor = (key: string) => periodLabels[key] || formatRptPeriodLabel(key);
-
-  const grouped: Record<string, number> = {};
-  for (const d of allDomains) {
-    grouped[d.reportingPeriodId] = (grouped[d.reportingPeriodId] ?? 0) + 1;
-  }
-  const rptPeriodKeys = Object.keys(grouped).sort();
-  const currentCount = grouped[currentRptPeriodId] ?? 0;
-  const prevKey = rptPeriodKeys[rptPeriodKeys.indexOf(currentRptPeriodId) - 1];
-  const prevCount = prevKey != null ? (grouped[prevKey] ?? 0) : null;
-  const pctChange =
-    prevCount !== null && prevCount > 0
-      ? Math.round(((currentCount - prevCount) / prevCount) * 100)
-      : null;
-
-  const noPriorData = prevKey == null;
-
-  // Real rpt. period labels, 1:1 with each x-axis category below — no more
-  // ghost baseline padding for a non-existent prior period (production
-  // releases only ever have the one currently-published period; a fake
-  // zero-value prior bar would be misleading, not informative).
-  const rptPeriodLabels: string[] = rptPeriodKeys.map(labelFor);
-
-  const totalSeries = rptPeriodKeys.map((k) => grouped[k] ?? 0);
-  const liveSeries = rptPeriodKeys.map(
-    (k) => allDomains.filter((d) => d.reportingPeriodId === k && d.isLive).length,
-  );
+  const currentCount = allDomains.length;
+  const prevCount = baselineDomains?.length;
+  const pctChange = percentChange(currentCount, prevCount);
+  const noPriorData = baselineDomains === null;
+  const rptPeriodLabels = [
+    ...(baselineDomains === null ? [] : [`Baseline · ${baselineLabel}`]),
+    `Current · ${periodLabels[currentRptPeriodId] || formatRptPeriodLabel(currentRptPeriodId)}`,
+  ];
+  const groups = baselineDomains === null ? [allDomains] : [baselineDomains, allDomains];
+  const totalSeries = groups.map((domains) => domains.length);
+  const liveSeries = groups.map((domains) => domains.filter((domain) => domain.isLive).length);
 
   const options: Highcharts.Options = {
     chart: { type: "column", backgroundColor: "transparent", style: CHART_STYLE, margin: [10, 0, 0, 0], spacing: [5, 0, 0, 0] },

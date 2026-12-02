@@ -1,3 +1,6 @@
+import { loadBaseline } from "@/lib/baseline";
+import { percentChange } from "@/lib/comparison";
+import { loadSocialSnapshot } from "@/lib/social-snapshot";
 import { NextRequest, NextResponse } from "next/server";
 
 import { authError, requireAuthenticatedActor } from "@/app/api/admin/_auth";
@@ -9,12 +12,9 @@ import type {
   SocialProductSignalCount,
 } from "@/app/dashboard/components/types";
 import { getActiveChannel } from "@/lib/channel";
-import { fetchSocialIndex, fetchSocialAggregateTable, fetchReleaseData, getActiveReleaseContext } from "@/lib/releases";
-import { buildSocialAggregates, buildKeywordRankingsFromStats, buildKeywordBubblesFromStats, hasOnlyAccountBasedKeywordData, filterKeywordStats } from "@/lib/release-mapping";
+import { getActiveReleaseContext } from "@/lib/releases";
 import { getCategoryColor } from "@/lib/category-color";
 
-const CATEGORY_ALL_KEY = "__all__";
-const PLATFORM_ALL_KEY = "all";
 const KEYWORD_COLORS = [
   "#ef4444", "#3b82f6", "#8b5cf6", "#f59e0b", "#10b981",
   "#ec4899", "#f97316", "#06b6d4", "#84cc16", "#6366f1",
@@ -46,6 +46,8 @@ export async function GET(request: NextRequest) {
   let categoryOptions: SocialMediaPayload["categoryOptions"];
   let productSignalCounts: SocialProductSignalCount[];
   let onlyAccountBasedData = false;
+  let unavailableMetrics: (keyof SocialMediaPayload["metrics"])[] = [];
+  let unavailableKeywords: string[] = [];
 
   if (ctx.isMock) {
     // ── Mock data path (unchanged) ──────────────────────────────────────────
@@ -146,101 +148,21 @@ export async function GET(request: NextRequest) {
       .sort()
       .map((name) => ({ id: name, name, color: getCategoryColor(name), isTop: name === mockTopName }));
   } else {
-    // ── Real release path ─────────────────────────────────────────────────
-    // Fast path (0 or 1 selected category): every combination was
-    // precomputed at release-upload time — pure O(1) table lookup, no
-    // per-request scan of the release's social-media rows at all.
-    //
-    // Slow-ish fallback (2+ selected categories): categories are a
-    // multi-select OR filter, and precomputing every subset (2^N) isn't
-    // practical, so this rare case filters the cached text-free index
-    // on demand instead (still no `text`/`link` fields touched).
-    const releaseId = ctx.releaseId;
-    const table = await fetchSocialAggregateTable(releaseId);
-    const platformKey = platformParam && platformParam !== PLATFORM_ALL_KEY ? platformParam : PLATFORM_ALL_KEY;
-
-    let aggregates: { platformTabs: SocialMediaPayload["platformTabs"]; metrics: { totalPosts: number; uniqueAccounts: number; activeCount: number; numInteractions: number; unapprovedCount: number }; mentionsByApp: SocialMediaPayload["mentionsByApp"]; productSignalCounts: SocialProductSignalCount[] };
-
-    if (selectedCategories.length <= 1) {
-      const categoryKey = selectedCategories.length === 0 ? CATEGORY_ALL_KEY : selectedCategories[0];
-      const precomputed = table.byCategory[categoryKey]?.[platformKey] ?? table.byCategory[CATEGORY_ALL_KEY]?.[PLATFORM_ALL_KEY];
-      aggregates = precomputed;
-    } else {
-      const index = await fetchSocialIndex(releaseId);
-      aggregates = buildSocialAggregates(index, selectedCategories, platformParam);
-    }
-
-    platformTabs = aggregates.platformTabs;
-    mentionsByApp = aggregates.mentionsByApp;
-    // Same backward-compat concern as totalRawCount above — older
-    // precomputed aggregate tables predate this field.
-    productSignalCounts = aggregates.productSignalCounts ?? [];
-
-    // Keyword rankings/bubbles: as of the 2026-08-12 schema, KeywordStat
-    // carries `product_category` directly, so these now respect the same
-    // category filter as everything else — single-category (or none)
-    // selections hit the precomputed table below; 2+ selected categories
-    // (rare multi-select case) fall back to filtering keyword_stats on
-    // demand, mirroring the platformTabs/metrics fallback above.
-    let keywordAgg: { uniqueKeywordCount: number; keywordRankings: SocialKeywordRanking[]; keywordBubbles: SocialKeywordBubble[]; totalRawCount: number; onlyAccountBasedData: boolean };
-    if (selectedCategories.length <= 1) {
-      const categoryKey = selectedCategories.length === 0 ? CATEGORY_ALL_KEY : selectedCategories[0];
-      keywordAgg =
-        table.byCategoryKeywords[categoryKey]?.[platformKey] ??
-        table.byCategoryKeywords[CATEGORY_ALL_KEY]?.[PLATFORM_ALL_KEY];
-    } else {
-      const release = await fetchReleaseData(releaseId);
-      const keywordRankings = buildKeywordRankingsFromStats(release.keyword_stats, selectedCategories, platformParam, 25, KEYWORD_COLORS);
-      const keywordBubbles = buildKeywordBubblesFromStats(release.keyword_stats, selectedCategories, platformParam, 15, KEYWORD_COLORS);
-      const relevantStats = filterKeywordStats(release.keyword_stats, selectedCategories, platformParam);
-      keywordAgg = {
-        uniqueKeywordCount: new Set(relevantStats.map((s) => s.keyword)).size,
-        keywordRankings,
-        keywordBubbles,
-        totalRawCount: relevantStats.reduce((sum, s) => sum + (s.raw_num ?? 0), 0),
-        onlyAccountBasedData: hasOnlyAccountBasedKeywordData(release.keyword_stats, selectedCategories, platformParam),
-      };
-    }
-
-    metrics = {
-      totalPosts: aggregates.metrics.totalPosts,
-      uniqueAccounts: aggregates.metrics.uniqueAccounts,
-      activeKeywords: keywordAgg.uniqueKeywordCount,
-      activeCount: aggregates.metrics.activeCount,
-      // `totalRawCount` was added after some releases' aggregate tables were
-      // precomputed and persisted to Storage (see buildSocialAggregateTable
-      // in lib/release-mapping.ts) — older cached tables won't have this
-      // field, so fall back to 0 instead of crashing StatsRow's
-      // `.toLocaleString()` call.
-      totalRawCount: keywordAgg.totalRawCount ?? 0,
-      // Same backward-compat concern: older cached aggregate tables predate
-      // `numInteractions` (added with the 2026-08-25 schema's num_comments/
-      // num_likes fields).
-      numInteractions: aggregates.metrics.numInteractions ?? 0,
-      // Same backward-compat concern: older cached aggregate tables predate
-      // `unapprovedCount` (added with the 2026-09-08 schema's approval_status
-      // field).
-      unapprovedCount: aggregates.metrics.unapprovedCount ?? 0,
-    };
-    keywordRankings = keywordAgg.keywordRankings;
-    keywordBubbles = keywordAgg.keywordBubbles;
-    // `categoryOptions` themselves (id/name/isTop) are safe to trust as
-    // precomputed/persisted (see buildSocialAggregateTable in
-    // lib/release-mapping.ts), but `color` is NOT — it was baked in at
-    // upload time from whatever getCategoryColor()/FIXED_CATEGORY_COLORS
-    // looked like on that day. Every release uploaded before a category
-    // rename or palette tweak has a `social-aggregates.json` in Storage
-    // that permanently freezes the OLD colors, unlike Domain Insights'
-    // categoryOptions (buildDomainCategoryRegistry), which is computed
-    // live per-request from data.domains and therefore always reflects
-    // the current code. Re-deriving color here (not persisted fields)
-    // keeps the two pages' dropdowns in sync without needing to re-upload
-    // every historical release whenever the palette changes.
-    categoryOptions = table.categoryOptions.map((c) => ({ ...c, color: getCategoryColor(c.name) }));
-    onlyAccountBasedData = keywordAgg.onlyAccountBasedData ?? false;
+    ({ unavailableMetrics, unavailableKeywords, platformTabs, metrics, keywordRankings, keywordBubbles, mentionsByApp, productSignalCounts, categoryOptions, onlyAccountBasedData } = await loadSocialSnapshot(ctx.releaseId, selectedCategories, platformParam));
   }
 
+  const baselineSnapshot = await loadBaseline(ctx, (id) => loadSocialSnapshot(id, selectedCategories, platformParam, true));
+  const baselineMetrics: Partial<SocialMediaPayload["metrics"]> | null = baselineSnapshot.data ? { ...baselineSnapshot.data.metrics } : null;
+  for (const key of baselineSnapshot.data?.unavailableMetrics ?? []) { if (baselineMetrics) delete baselineMetrics[key]; }
+  const baseline = { ...baselineSnapshot, data: baselineMetrics };
+  const baselineKeywords = new Map(baselineSnapshot.data?.keywordRankings.map((row) => [row.keyword, row.signalCount]));
+  keywordRankings = keywordRankings.map((row) => ({ ...row, growthRate: unavailableKeywords.includes(row.keyword) || baselineSnapshot.data?.unavailableKeywords.includes(row.keyword) ? null : percentChange(row.signalCount, baselineKeywords.get(row.keyword)) }));
+
   const payload: SocialMediaPayload = {
+    baseline,
+    unavailableMetrics,
+    reportingPeriodId: ctx.reportingPeriodId,
+    reportingPeriodDisplayName: ctx.reportingPeriodDisplayName,
     platformTabs,
     metrics,
     keywordRankings,

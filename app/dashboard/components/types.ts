@@ -211,6 +211,7 @@ export interface Domain {
 export type DomainWithMatch = Domain & { matchCount: number };
 
 export interface DomainApiPayload {
+  baseline?: import("@/lib/comparison").BaselineData<Domain[]>;
   domains: Domain[];
   /** Dynamically derived from the underlying release data's product categories */
   categoryOptions?: CategoryOption[];
@@ -303,6 +304,10 @@ export interface SocialKeywordBubble {
 }
 
 export interface SocialMediaPayload {
+  baseline?: import("@/lib/comparison").BaselineData<Partial<SocialMetrics>>;
+  unavailableMetrics?: (keyof SocialMetrics)[];
+  reportingPeriodId?: string;
+  reportingPeriodDisplayName?: string;
   platformTabs: SocialPlatformTab[];
   metrics: SocialMetrics;
   keywordRankings: SocialKeywordRanking[];

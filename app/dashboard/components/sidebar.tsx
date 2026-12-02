@@ -55,7 +55,7 @@ export function Sidebar({ items, activeKey, onChange, collapsed, onToggleCollaps
             resolved against the containing block's width, so if this div
             were left to shrink to the collapsed w-16 (64px) it would clamp
             the Logo down to 64px too, even with w-auto set. */}
-        <div className="relative h-14 w-56">
+        <div className="relative z-40 h-14 w-56">
 
           <div className="absolute left-3.5 top-1/2 z-10 flex -translate-y-1/2 items-center gap-3">
             <Image
